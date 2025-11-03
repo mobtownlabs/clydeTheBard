@@ -193,7 +193,8 @@ Type=simple
 User=clyde
 WorkingDirectory=/opt/clydeTheBard
 Environment="PATH=/home/clyde/.local/bin:/usr/local/bin:/usr/bin"
-ExecStart=/usr/bin/python3.11 /opt/clydeTheBard/bot.py
+Environment="PYTHONUNBUFFERED=1"
+ExecStart=/usr/bin/python3.11 -u /opt/clydeTheBard/bot.py
 Restart=always
 RestartSec=10
 
