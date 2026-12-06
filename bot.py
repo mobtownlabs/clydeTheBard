@@ -10,6 +10,7 @@ from pathlib import Path
 from database import Database
 from context_manager import ContextManager
 from startup_check import verify_claude_access
+from discord_format import pack_embeds, split_field
 
 # Load environment variables
 load_dotenv()
@@ -315,20 +316,26 @@ async def show_persona(interaction: discord.Interaction, persona: str):
         await interaction.response.send_message(f"Persona '{persona}' not found.")
         return
 
-    embed = discord.Embed(title=f"Persona: {persona.title()}", color=0x00ff00)
-    embed.add_field(name="Description", value=persona_data['description'], inline=False)
-    embed.add_field(name="Personality", value=persona_data['personality'], inline=False)
-    embed.add_field(name="Speaking Style", value=persona_data['speaking_style'], inline=False)
-
+    # Long persona text is split to fit Discord's embed limits, across several messages if needed.
+    fields = []
+    fields += split_field("Description", persona_data['description'])
+    fields += split_field("Personality", persona_data['personality'])
+    fields += split_field("Speaking Style", persona_data['speaking_style'])
     if persona_data['key_events']:
-        events = '\n'.join(f"• {e}" for e in persona_data['key_events'])
-        embed.add_field(name="Key Events", value=events, inline=False)
-
+        fields += split_field("Key Events", '\n'.join(f"• {e}" for e in persona_data['key_events']))
     if persona_data['catch_phrases']:
-        phrases = '\n'.join(f"• {p}" for p in persona_data['catch_phrases'])
-        embed.add_field(name="Catch Phrases", value=phrases, inline=False)
+        fields += split_field("Catch Phrases", '\n'.join(f"• {p}" for p in persona_data['catch_phrases']))
 
-    await interaction.response.send_message(embed=embed)
+    groups = pack_embeds(fields) or [[]]
+    for i, group in enumerate(groups):
+        title = f"Persona: {persona.title()}" + (f" ({i + 1}/{len(groups)})" if len(groups) > 1 else "")
+        embed = discord.Embed(title=title, color=0x00ff00)
+        for name, value in group:
+            embed.add_field(name=name, value=value, inline=False)
+        if i == 0:
+            await interaction.response.send_message(embed=embed)
+        else:
+            await interaction.followup.send(embed=embed)
 
 
 @bot.tree.command(name="channel_mappings", description="List all channel-persona mappings")
