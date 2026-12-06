@@ -25,7 +25,7 @@ Values must not contain `'`, `\` or `${`: such a value is skipped and named (nev
   latest `main`, or paste an older commit SHA from `main` to roll back.
 - **Change a setting or rotate a key:**
   ```bash
-  read -s -p "New value: " K && echo && \
+  printf "New value: "; read -rs K; echo; \
   aws ssm put-parameter --region us-east-1 --type SecureString --overwrite \
     --name /clyde/config/ANTHROPIC_API_KEY --value "$K" && unset K
   ```
@@ -69,14 +69,26 @@ app in `/opt/clydeTheBard`. Run these from the repo on the laptop (works in zsh 
 
 ```bash
 old() { ssh -i clyde-bot-key.pem "ec2-user@$(cat .instance_ip)" "$@"; }
-old 'command -v sqlite3 || sudo dnf install -y sqlite'
+```
+
+The old server has Python 3.9 but no `sqlite3` tool, so the copy and the counts use Python's
+built-in SQLite module (read-only for counts, the online-backup API for the copy):
+
+```bash
+cat > /tmp/dbreport.py <<'PY'
+import sqlite3, sys
+db = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)
+print("integrity: " + db.execute("PRAGMA integrity_check").fetchone()[0])
+for (t,) in db.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name"):
+    print("table: %s rows: %d" % (t, db.execute('select count(*) from "%s"' % t).fetchone()[0]))
+PY
 ```
 
 0. **Survey (read-only):** everything the bot keeps, and the row counts to compare against later.
    ```bash
    old 'ls -la /opt/clydeTheBard /opt/clydeTheBard/data'
    old 'sudo find / -xdev -type f -newer /opt/clydeTheBard/bot.py \( -user clyde -o -path "/opt/clydeTheBard/*" \) 2>/dev/null | grep -v -e site-packages -e __pycache__ -e /.cache/'
-   old 'sudo bash -s /opt/clydeTheBard/data/clyde.db' < deploy/db-report.sh
+   old 'sudo python3 - /opt/clydeTheBard/data/clyde.db' < /tmp/dbreport.py
    ```
    Anything found beyond `data/clyde.db` gets added to the move.
 1. One-time setup steps 1–3 above, **without** `DEPLOY_ROLE_ARN` yet. Then, in a Session Manager
@@ -97,8 +109,8 @@ old 'command -v sqlite3 || sudo dnf install -y sqlite'
 4. **Downtime starts.** Stop the old bot for good and take a consistent copy:
    ```bash
    old 'sudo systemctl disable --now clyde-bot'
-   old 'sudo sqlite3 /opt/clydeTheBard/data/clyde.db ".backup /tmp/clyde-migrate.db" && sudo chmod 644 /tmp/clyde-migrate.db'
-   old 'sudo bash -s /tmp/clyde-migrate.db' < deploy/db-report.sh | tee old-counts.txt
+   old "sudo python3 -c \"import sqlite3; s=sqlite3.connect('/opt/clydeTheBard/data/clyde.db'); d=sqlite3.connect('/tmp/clyde-migrate.db'); s.backup(d); d.close()\" && sudo chmod 644 /tmp/clyde-migrate.db"
+   old 'sudo python3 - /tmp/clyde-migrate.db' < /tmp/dbreport.py | tee old-counts.txt
    old 'sha256sum /tmp/clyde-migrate.db'
    scp -i clyde-bot-key.pem "ec2-user@$(cat .instance_ip):/tmp/clyde-migrate.db" .
    shasum -a 256 clyde-migrate.db        # must match the line above
