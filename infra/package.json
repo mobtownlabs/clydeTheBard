@@ -1,0 +1,22 @@
+{
+  "name": "clyde-infra",
+  "private": true,
+  "version": "0.1.0",
+  "bin": { "clyde": "bin/clyde.ts" },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "synth": "cdk synth",
+    "deploy": "cdk deploy",
+    "test": "tsc --noEmit && ts-node test/clyde-stack.test.ts && cdk synth -q"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "aws-cdk": "^2.1149.0",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.6"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.8.1"
+  }
+}
