@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Fake aws CLI for deploy script tests.
+#   s3 cp s3://<bucket>/<key> <dest>   -> copies $STUB_S3_DIR/<key> (exit 1 if missing)
+#   s3 cp <src> s3://<bucket>/<key>    -> copies into $STUB_S3_DIR/<key>
+#   ssm get-parameters-by-path ...     -> prints $STUB_PARAMS (tab-separated name/value lines)
+echo "aws $*" >> "${STUB_LOG:-/dev/null}"
+case "$1 $2" in
+  "s3 cp")
+    src="$3"; dst="$4"
+    if [[ "$src" == s3://* ]]; then
+      key="${src#s3://*/}"
+      [[ -f "$STUB_S3_DIR/$key" ]] || { echo "fatal error: An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 1; }
+      cp "$STUB_S3_DIR/$key" "$dst"
+    else
+      key="${dst#s3://*/}"; mkdir -p "$(dirname "$STUB_S3_DIR/$key")"; cp "$src" "$STUB_S3_DIR/$key"
+    fi ;;
+  "ssm get-parameters-by-path")
+    printf '%b' "${STUB_PARAMS:-}" ;;
+  *) echo "stub aws: unhandled $*" >&2; exit 2 ;;
+esac
