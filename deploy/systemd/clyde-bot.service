@@ -1,0 +1,16 @@
+[Unit]
+Description=Clyde the Bard Discord bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=clyde
+WorkingDirectory=/opt/clyde/current
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/clyde/current/.venv/bin/python -u bot.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

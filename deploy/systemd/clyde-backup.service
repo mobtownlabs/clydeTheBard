@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up Clyde's database to S3
+
+[Service]
+Type=oneshot
+User=clyde
+ExecStart=/bin/bash /opt/clyde/current/deploy/backup.sh

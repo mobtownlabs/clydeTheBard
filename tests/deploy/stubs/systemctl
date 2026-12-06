@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Fake systemctl: logs calls; `is-active` exits $STUB_ACTIVE_RC (default 0).
+echo "systemctl $*" >> "${STUB_LOG:-/dev/null}"
+[[ "$1" == "is-active" ]] && exit "${STUB_ACTIVE_RC:-0}"
+exit 0
