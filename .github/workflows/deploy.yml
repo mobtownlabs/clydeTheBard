@@ -1,0 +1,72 @@
+name: Deploy
+
+# Runs after CI passes on main, or by hand (optionally with an older commit, to roll back).
+# Needs repository variables (Settings > Secrets and variables > Actions > Variables):
+# AWS_REGION, DEPLOY_ROLE_ARN, INSTANCE_ID, DATA_BUCKET — from `cdk deploy` outputs.
+# While DEPLOY_ROLE_ARN is unset this workflow skips, so nothing deploys before the cutover.
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit SHA on main to deploy (rollback). Leave empty for the latest."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ vars.DEPLOY_ROLE_ARN != '' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      BUCKET: ${{ vars.DATA_BUCKET }}
+      INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+      REQUESTED: ${{ inputs.ref || github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve and check commit
+        run: |
+          SHA=$(git rev-parse --verify "${REQUESTED}^{commit}")
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main"; exit 1; }
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          echo "Deploying $SHA: $(git log -1 --format=%s "$SHA")"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upload release
+        run: |
+          git archive --format=tar.gz -o clyde.tgz "$SHA"
+          aws s3 cp clyde.tgz "s3://${BUCKET}/deploy/clyde-${SHA}.tgz"
+      - name: Run deploy on the server
+        run: |
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "clyde ${SHA}" \
+            --timeout-seconds 600 \
+            --parameters "commands=[\"set -e; rm -rf /tmp/clyde && mkdir -p /tmp/clyde && aws s3 cp s3://${BUCKET}/deploy/clyde-${SHA}.tgz /tmp/clyde.tgz && tar -xzf /tmp/clyde.tgz -C /tmp/clyde deploy && AWS_REGION=${AWS_REGION} bash /tmp/clyde/deploy/remote-deploy.sh ${BUCKET} ${SHA}\"]" \
+            --query Command.CommandId --output text)
+          echo "SSM command $CMD_ID"
+          STATUS=Pending
+          for i in $(seq 1 60); do
+            STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || echo Pending)
+            case "$STATUS" in Success|Failed|Cancelled|TimedOut) break ;; esac
+            sleep 10
+          done
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" \
+            --query '[Status,StandardOutputContent,StandardErrorContent]' --output text | tail -60
+          test "$STATUS" = "Success"
