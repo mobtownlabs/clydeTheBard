@@ -1,4 +1,5 @@
 import os
+import sys
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from database import Database
 from context_manager import ContextManager
+from startup_check import verify_claude_access
 
 # Load environment variables
 load_dotenv()
@@ -537,12 +539,13 @@ def main():
     """Main entry point."""
     if not DISCORD_TOKEN:
         print("Error: DISCORD_BOT_TOKEN not found in environment variables")
-        return
+        sys.exit(1)
 
     if not ANTHROPIC_API_KEY:
         print("Error: ANTHROPIC_API_KEY not found in environment variables")
-        return
+        sys.exit(1)
 
+    verify_claude_access(anthropic_client, CLAUDE_MODEL)
     bot.run(DISCORD_TOKEN)
 
 

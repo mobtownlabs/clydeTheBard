@@ -16,9 +16,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -r requirements.txt ruff
+      - run: pip install -r requirements.txt ruff pytest
       - run: ruff check .
       - run: python -m py_compile *.py
+      - run: python -m pytest -q tests
       - name: Deploy script tests
         if: hashFiles('tests/deploy/run.sh') != ''
         run: sudo apt-get install -y sqlite3 && bash tests/deploy/run.sh
