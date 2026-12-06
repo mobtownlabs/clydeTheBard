@@ -14,6 +14,10 @@ case "$1 $2" in
     else
       key="${dst#s3://*/}"; mkdir -p "$(dirname "$STUB_S3_DIR/$key")"; cp "$src" "$STUB_S3_DIR/$key"
     fi ;;
+  "s3 mv")
+    src="${3#s3://*/}"; dst="${4#s3://*/}"; mkdir -p "$(dirname "$STUB_S3_DIR/$dst")"; mv "$STUB_S3_DIR/$src" "$STUB_S3_DIR/$dst" ;;
+  "s3 ls")
+    key="${3#s3://*/}"; ls -1 "$STUB_S3_DIR/$key" 2>/dev/null | sed 's/^/2026-01-01 00:00:00 1 /' ;;
   "ssm get-parameters-by-path")
     printf '%b' "${STUB_PARAMS:-}" ;;
   *) echo "stub aws: unhandled $*" >&2; exit 2 ;;

@@ -28,6 +28,16 @@ echo "==> Installing dependencies"
 
 echo "==> Checking database"
 bash "$REL/deploy/ensure-db.sh" "$BUCKET" "$DB"
+bash "$REL/deploy/db-report.sh" "$DB"
+NEWEST="$(aws s3 ls "s3://$BUCKET/backups/" 2>/dev/null | awk '{print $4}' | grep '^clyde-.*\.db$' | sort | tail -1 || true)"
+if [[ -z "$NEWEST" ]]; then
+  echo "backups: none yet"
+else
+  DAY="${NEWEST#clyde-}"; DAY="${DAY%.db}"
+  AGE=$(( ( $(date -u +%s) - $(date -u -d "$DAY" +%s 2>/dev/null || date -u -j -f %F "$DAY" +%s) ) / 86400 ))
+  echo "backups: newest $NEWEST ($AGE days old)"
+  if (( AGE > 2 )); then echo "WARNING: no backup in $AGE days — check clyde-backup.service" >&2; fi
+fi
 
 echo "==> Writing .env from Parameter Store"
 bash "$REL/deploy/fetch-env.sh" "$REL/.env"
@@ -35,6 +45,7 @@ echo "$BUCKET" > "$REL/.deploy-bucket"
 chown -R clyde:clyde "$REL" "$ROOT/data"
 
 echo "==> Switching to $SHA"
+PREV="$(readlink "$ROOT/current" 2>/dev/null || true)"
 ln -sfn "$REL" "$ROOT/current"
 install -m 644 "$REL"/deploy/systemd/*.service "$REL"/deploy/systemd/*.timer "$UNIT_DIR/"
 systemctl daemon-reload
@@ -42,10 +53,20 @@ systemctl enable --now clyde-backup.timer
 systemctl enable clyde-bot
 systemctl restart clyde-bot
 
-sleep "${CLYDE_HEALTH_WAIT:-15}"
-if ! systemctl is-active --quiet clyde-bot; then
-  echo "clyde-bot is not running after deploy. Recent log:" >&2
-  journalctl -u clyde-bot -n 30 --no-pager >&2 || true
+# Healthy = still active, with no automatic restarts since ours. (Restart=always can make a
+# crash-looping bot look "active" at any single instant.)
+R0="$(systemctl show -p NRestarts --value clyde-bot)"
+sleep "${CLYDE_HEALTH_WAIT:-30}"
+R1="$(systemctl show -p NRestarts --value clyde-bot)"
+if ! systemctl is-active --quiet clyde-bot || [[ "$R1" != "$R0" ]]; then
+  # Don't print the journal: it contains users' Discord messages and this output is public.
+  echo "clyde-bot did not stay up after deploy (restarts: $R0 -> $R1)." >&2
+  echo "See logs in a Session Manager shell: sudo journalctl -u clyde-bot -n 100" >&2
+  if [[ -n "$PREV" && -d "$PREV" ]]; then
+    ln -sfn "$PREV" "$ROOT/current"
+    systemctl restart clyde-bot || true
+    echo "Rolled back to $(basename "$PREV")." >&2
+  fi
   exit 1
 fi
 

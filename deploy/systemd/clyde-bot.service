@@ -2,6 +2,8 @@
 Description=Clyde the Bard Discord bot
 After=network-online.target
 Wants=network-online.target
+# Never let the bot create an empty database (e.g. during a restore, or after a reboot).
+ConditionPathExists=/opt/clyde/data/clyde.db
 
 [Service]
 Type=simple

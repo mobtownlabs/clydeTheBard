@@ -66,7 +66,7 @@ export class ClydeStack extends cdk.Stack {
     const userData = ec2.UserData.forLinux();
     userData.addCommands(
       "set -euxo pipefail",
-      "dnf install -y python3.11 sqlite",
+      "dnf install -y python3.11 python3.11-pip sqlite",
       "id clyde >/dev/null 2>&1 || useradd --system --create-home clyde",
       "mkdir -p /opt/clyde/releases /opt/clyde/data",
       "chown -R clyde:clyde /opt/clyde",

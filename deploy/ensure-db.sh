@@ -35,3 +35,7 @@ fi
 mv "$TMP" "$DB"
 trap - EXIT
 echo "database: restored to $DB"
+# Restore-once: retire the migrate object so a later rebuild can't silently restore stale data.
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+aws s3 mv "s3://$BUCKET/migrate/clyde.db" "s3://$BUCKET/migrate/restored-$STAMP.db" >/dev/null
+echo "database: s3 migrate/clyde.db moved to migrate/restored-$STAMP.db"

@@ -83,6 +83,11 @@ check("instance role cannot write parameters", () => {
   assert.ok(!json.includes("ssm:PutParameter"));
 });
 
+check("user data installs python3.11 with pip and sqlite", () => {
+  const json = JSON.stringify(t.toJSON());
+  assert.ok(json.includes("dnf install -y python3.11 python3.11-pip sqlite"));
+});
+
 if (failures) {
   console.log(`${failures} failed`);
   process.exit(1);

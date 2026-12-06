@@ -15,7 +15,7 @@ the server's `.env` from them.
 | `/clyde/config/CLAUDE_MODEL` | String | e.g. `claude-sonnet-5-5` |
 | `/clyde/config/MAX_HISTORY_MESSAGES` | String | optional, default 50 |
 
-Values must not contain a single quote (`'`); such a value is skipped and named in the deploy log.
+Values must not contain `'`, `\` or `${`: such a value is skipped and named (never shown) in the deploy log.
 
 ## Day to day
 
@@ -37,11 +37,13 @@ Values must not contain a single quote (`'`); such a value is skipped and named 
 - **Restore a backup:** in a Session Manager shell,
   ```bash
   sudo systemctl stop clyde-bot
-  sudo -u clyde mv /opt/clyde/data/clyde.db /opt/clyde/data/clyde.db.before-restore
+  sudo mkdir -p /opt/clyde/data/before-restore
+  sudo mv /opt/clyde/data/clyde.db* /opt/clyde/data/before-restore/
   aws s3 cp s3://<bucket>/backups/clyde-<date>.db s3://<bucket>/migrate/clyde.db
   ```
   then run Deploy by hand: it restores `migrate/clyde.db` only because no database exists, checks
-  it, and prints its row counts. Delete `migrate/clyde.db` afterwards.
+  it, prints its row counts, and renames the S3 object to `migrate/restored-<time>.db` so it can
+  never be restored again by accident. The bot can't start while the database is missing.
 
 Deploys never overwrite an existing database and refuse to start the bot if there is none.
 
@@ -57,42 +59,65 @@ Run from a terminal with AWS credentials for account 524320491540.
    Note the outputs `InstanceId`, `Bucket`, `DeployRoleArn`.
 3. In GitHub: Settings → Secrets and variables → Actions → Variables, add `AWS_REGION`
    (`us-east-1`), `INSTANCE_ID` and `DATA_BUCKET`. Add `DEPLOY_ROLE_ARN` **last** — Deploy stays
-   off until it is set. On a brand-new install with no data, put an empty database at
+   off until it is set. (This branch must already be merged to `main`: Deploy only deploys `main`.) On a brand-new install with no data, put an empty database at
    `migrate/clyde.db` (`sqlite3 empty.db 'select 1'`), or the first deploy will refuse to start.
 
 ## Cutover from the old hand-built server (done once)
 
 Goal: move every row of the live database with nothing lost. Old server: `i-016a3139171880681`,
-app in `/opt/clydeTheBard`. Commands below run from the repo on the laptop, with
-`OLD="ssh -i clyde-bot-key.pem ec2-user@$(cat .instance_ip)"`. If `sqlite3` is missing there,
-`$OLD sudo dnf install -y sqlite` first.
+app in `/opt/clydeTheBard`. Run these from the repo on the laptop (works in zsh and bash):
 
-0. **Survey (read-only):** list `/opt/clydeTheBard/data/`, look for any other files the bot wrote,
-   and record per-table row counts:
+```bash
+old() { ssh -i clyde-bot-key.pem "ec2-user@$(cat .instance_ip)" "$@"; }
+old 'command -v sqlite3 || sudo dnf install -y sqlite'
+```
+
+0. **Survey (read-only):** everything the bot keeps, and the row counts to compare against later.
    ```bash
-   $OLD 'ls -la /opt/clydeTheBard /opt/clydeTheBard/data'
-   $OLD 'sudo bash -s /opt/clydeTheBard/data/clyde.db' < deploy/db-report.sh
+   old 'ls -la /opt/clydeTheBard /opt/clydeTheBard/data'
+   old 'sudo find / -xdev -type f -newer /opt/clydeTheBard/bot.py \( -user clyde -o -path "/opt/clydeTheBard/*" \) 2>/dev/null | grep -v -e site-packages -e __pycache__ -e /.cache/'
+   old 'sudo bash -s /opt/clydeTheBard/data/clyde.db' < deploy/db-report.sh
    ```
-1. One-time setup steps 1–3 above, **without** `DEPLOY_ROLE_ARN`. Confirm the new server shows
-   as Online in Systems Manager → Fleet Manager.
-2. Snapshot the old server's disk:
-   `aws ec2 create-snapshot --volume-id <root volume> --description clyde-pre-migration`,
-   wait until `completed`.
-3. On the old server, stop the bot for good and take a consistent copy:
+   Anything found beyond `data/clyde.db` gets added to the move.
+1. One-time setup steps 1–3 above, **without** `DEPLOY_ROLE_ARN` yet. Then, in a Session Manager
+   shell on the new server, `cloud-init status` must say `done` and
+   `python3.11 --version; id clyde` must both work.
+2. **Rehearsal (old bot still running):** set `DEPLOY_ROLE_ARN` and run Deploy by hand with no
+   `migrate/clyde.db` in the bucket. It must get through "Installing dependencies" and then **fail**
+   at "Checking database" with "Refusing to start the bot". That proves GitHub → AWS → server →
+   pip all work, and the new bot cannot start. Then **remove `DEPLOY_ROLE_ARN`** again.
+3. Snapshot the old server's disk:
    ```bash
-   $OLD 'sudo systemctl disable --now clyde-bot'
-   $OLD 'sudo sqlite3 /opt/clydeTheBard/data/clyde.db ".backup /tmp/clyde-migrate.db" && sudo chmod 644 /tmp/clyde-migrate.db'
-   $OLD 'sudo bash -s /tmp/clyde-migrate.db' < deploy/db-report.sh   # keep this output
-   $OLD 'sha256sum /tmp/clyde-migrate.db'
+   VOL=$(aws ec2 describe-instances --instance-ids i-016a3139171880681 \
+     --query 'Reservations[0].Instances[0].BlockDeviceMappings[0].Ebs.VolumeId' --output text)
+   SNAP=$(aws ec2 create-snapshot --volume-id "$VOL" --description clyde-pre-migration \
+     --query SnapshotId --output text)
+   aws ec2 wait snapshot-completed --snapshot-ids "$SNAP" && echo "$SNAP done"
    ```
-   Copy it to the laptop with `scp`, check the SHA-256 matches, then
-   `aws s3 cp clyde-migrate.db s3://<bucket>/migrate/clyde.db`.
-4. Set `DEPLOY_ROLE_ARN`, then Actions → Deploy → Run workflow.
-5. **Verify:** the row counts in the deploy log match step 3 exactly, and Clyde answers in
-   Discord and remembers people. If anything is off: in a Session Manager shell on the new server
-   `sudo systemctl stop clyde-bot`, then on the old server `sudo systemctl enable --now clyde-bot`.
-6. Stop (don't terminate) the old server. Revoke the old Anthropic key. After the first nightly
-   backup appears, delete `migrate/clyde.db`.
-7. After 7 days, terminate `i-016a3139171880681`, delete security group `clyde-bot-sg` and key pair
-   `clyde-bot-key`, delete `deploy.sh`, `update.sh`, `.instance_*` and the `.pem`. Delete the
-   snapshot 30 days after that.
+4. **Downtime starts.** Stop the old bot for good and take a consistent copy:
+   ```bash
+   old 'sudo systemctl disable --now clyde-bot'
+   old 'sudo sqlite3 /opt/clydeTheBard/data/clyde.db ".backup /tmp/clyde-migrate.db" && sudo chmod 644 /tmp/clyde-migrate.db'
+   old 'sudo bash -s /tmp/clyde-migrate.db' < deploy/db-report.sh | tee old-counts.txt
+   old 'sha256sum /tmp/clyde-migrate.db'
+   scp -i clyde-bot-key.pem "ec2-user@$(cat .instance_ip):/tmp/clyde-migrate.db" .
+   shasum -a 256 clyde-migrate.db        # must match the line above
+   aws s3 cp clyde-migrate.db "s3://<bucket>/migrate/clyde.db"
+   ```
+5. Set `DEPLOY_ROLE_ARN`, then Actions → Deploy → Run workflow.
+6. **Verify:** the `integrity:` and `table:` lines in the deploy log match `old-counts.txt`
+   exactly, and Clyde answers in Discord and remembers people.
+   **If anything is off, roll back completely** before investigating:
+   - remove `DEPLOY_ROLE_ARN` (so no push can start the new bot);
+   - new server, Session Manager shell:
+     `sudo systemctl disable --now clyde-bot && sudo mkdir -p /opt/clyde/data/failed && sudo mv /opt/clyde/data/clyde.db* /opt/clyde/data/failed/`
+     (the next attempt then restores fresh instead of keeping this copy);
+   - old server: `old 'sudo systemctl enable --now clyde-bot'`.
+   To retry, start again at step 4.
+7. Once verified: stop (don't terminate) the old server —
+   `aws ec2 stop-instances --instance-ids i-016a3139171880681`. Its public IP changes when stopped,
+   so if you ever need it back, start it and update `.instance_ip` from
+   `aws ec2 describe-instances`. Revoke the old Anthropic key. Delete the local `clyde-migrate.db`.
+8. After 7 days, if all is well: terminate `i-016a3139171880681`, delete security group
+   `clyde-bot-sg` and key pair `clyde-bot-key`, delete `deploy.sh`, `update.sh`, `.instance_*`
+   and the `.pem`. Delete the snapshot 30 days after that.

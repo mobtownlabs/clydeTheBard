@@ -1,5 +1,15 @@
 #!/usr/bin/env bash
-# Fake systemctl: logs calls; `is-active` exits $STUB_ACTIVE_RC (default 0).
+# Fake systemctl: logs calls; `is-active` exits $STUB_ACTIVE_RC (default 0);
+# `show -p NRestarts` prints successive words of $STUB_NRESTARTS (default 0), `show -p MainPID` prints 42.
 echo "systemctl $*" >> "${STUB_LOG:-/dev/null}"
-[[ "$1" == "is-active" ]] && exit "${STUB_ACTIVE_RC:-0}"
+case "$1" in
+  is-active) exit "${STUB_ACTIVE_RC:-0}" ;;
+  show)
+    if [[ "$*" == *NRestarts* ]]; then
+      n=$(grep -c "show -p NRestarts" "${STUB_LOG:-/dev/null}" 2>/dev/null || echo 1)
+      read -ra seq <<< "${STUB_NRESTARTS:-0}"
+      idx=$(( n - 1 < ${#seq[@]} ? n - 1 : ${#seq[@]} - 1 ))
+      echo "${seq[$idx]}"
+    else echo 42; fi ;;
+esac
 exit 0

@@ -14,10 +14,11 @@ aws ssm get-parameters-by-path --region "$REGION" --path /clyde/config/ --with-d
 while IFS=$'\t' read -r name value; do
   [[ -n "$name" ]] || continue
   key="${name##*/}"
-  # python-dotenv, bash and systemd all read single-quoted values literally; none can escape a
-  # single quote inside one, so such a value is skipped (named, never printed).
-  if [[ "$value" == *"'"* ]]; then
-    echo "fetch-env: skipped $name, its value contains a single quote" >&2
+  # Values are single-quoted. python-dotenv still expands ${...} and treats backslashes as
+  # escapes inside single quotes, and nothing can escape a single quote inside one, so values
+  # with any of these are skipped (named, never printed) rather than silently corrupted.
+  if [[ "$value" == *"'"* || "$value" == *'\'* || "$value" == *'${'* ]]; then
+    echo "fetch-env: skipped $name, its value contains ', \\ or \${ which can't be stored safely" >&2
     continue
   fi
   printf "%s='%s'\n" "$key" "$value"

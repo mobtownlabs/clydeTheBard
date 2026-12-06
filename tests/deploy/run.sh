@@ -33,6 +33,11 @@ mkdir -p "$STUB_S3_DIR/migrate"; echo "not a database" > "$STUB_S3_DIR/migrate/c
 bash "$REPO/deploy/ensure-db.sh" bkt "$T/data/clyde.db" >/dev/null 2>&1; rc=$?
 if [[ $rc -ne 0 && ! -e "$T/data/clyde.db" ]]; then pass $t; else fail $t "rc=$rc exists=$([[ -e $T/data/clyde.db ]] && echo y)"; fi
 
+t=restore_consumes_migrate_object; newtmp
+mkdir -p "$STUB_S3_DIR/migrate"; mkdb "$STUB_S3_DIR/migrate/clyde.db" 3
+bash "$REPO/deploy/ensure-db.sh" bkt "$T/data/clyde.db" >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 0 && ! -e "$STUB_S3_DIR/migrate/clyde.db" ]] && ls "$STUB_S3_DIR/migrate/" | grep -q '^restored-.*\.db$'; then pass $t; else fail $t "rc=$rc migrate=$(ls "$STUB_S3_DIR/migrate/")"; fi
+
 # ---------------------------------------------------------------- db-report.sh
 t=db_report_lists_tables; newtmp
 mkdb "$T/x.db" 2
@@ -62,6 +67,16 @@ export STUB_PARAMS='/clyde/config/MAX_HISTORY_MESSAGES\t80\n'
 bash "$REPO/deploy/fetch-env.sh" "$T/.env" >/dev/null 2>&1; rc=$?
 if [[ $rc -eq 0 && "$(grep -c '^MAX_HISTORY_MESSAGES=' "$T/.env")" == 1 ]] && grep -qxF "MAX_HISTORY_MESSAGES='80'" "$T/.env"; then pass $t; else fail $t "rc=$rc env=$(cat "$T/.env" 2>/dev/null)"; fi
 unset STUB_PARAMS
+
+t=fetch_env_skips_backslash_and_interpolation; newtmp
+export STUB_PARAMS='/clyde/config/A\tpre${X}post\n/clyde/config/B\tend\\\\\n/clyde/config/C\tfine\n'
+bash "$REPO/deploy/fetch-env.sh" "$T/.env" >/dev/null 2>"$T/stderr"; rc=$?
+if [[ $rc -eq 0 ]] && ! grep -q '^A=' "$T/.env" && ! grep -q '^B=' "$T/.env" && grep -qxF "C='fine'" "$T/.env" \
+   && grep -q /clyde/config/A "$T/stderr" && grep -q /clyde/config/B "$T/stderr"; then pass $t; else fail $t "rc=$rc env=$(cut -d= -f1 "$T/.env" | tr '\n' ' ')"; fi
+unset STUB_PARAMS
+
+t=bot_unit_refuses_to_start_without_db
+if grep -qx 'ConditionPathExists=/opt/clyde/data/clyde.db' "$REPO/deploy/systemd/clyde-bot.service"; then pass $t; else fail $t "no ConditionPathExists"; fi
 
 [[ -f "$HERE/run-remote.sh" ]] && . "$HERE/run-remote.sh"
 
