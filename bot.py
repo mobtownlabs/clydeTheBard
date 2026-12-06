@@ -42,6 +42,14 @@ async def on_ready():
     await db.init_db()
     print('Database initialized')
 
+    # One-time: link old name-based persona mappings to channel IDs, so renames can't break them.
+    def find_channels(name):
+        return [(str(c.id), c.name) for c in bot.get_all_channels()
+                if isinstance(c, discord.TextChannel) and c.name.lower() == name.lower()]
+    linked, unmatched = await db.migrate_legacy_mappings(find_channels)
+    if linked or unmatched:
+        print(f"Channel mappings: linked {linked} by channel ID; not found: {', '.join('#' + n for n in unmatched) or 'none'}")
+
     # Sync slash commands
     try:
         synced = await bot.tree.sync()
@@ -84,7 +92,7 @@ async def on_message(message):
                 # Check mentioned channels first (highest priority)
                 if message.channel_mentions:
                     for mentioned_channel in message.channel_mentions:
-                        mentioned_persona = await db.get_channel_persona(mentioned_channel.name)
+                        mentioned_persona = await db.get_channel_persona(str(mentioned_channel.id))
                         if mentioned_persona:
                             active_persona = mentioned_persona
                             override_channel_name = mentioned_channel.name
@@ -93,11 +101,14 @@ async def on_message(message):
 
                 # If no mentioned channel has a mapping, check current channel
                 if not active_persona:
-                    channel_name = message.channel.name if hasattr(message.channel, 'name') else None
-                    if channel_name:
-                        active_persona = await db.get_channel_persona(channel_name)
+                    # A thread uses its parent channel's persona.
+                    for ch in (message.channel, getattr(message.channel, 'parent', None)):
+                        if ch is None:
+                            continue
+                        active_persona = await db.get_channel_persona(str(ch.id))
                         if active_persona:
-                            print(f"Using persona '{active_persona}' from current channel #{channel_name}")
+                            print(f"Using persona '{active_persona}' from channel #{getattr(ch, 'name', '?')}")
+                            break
 
                 # If still no persona, check manual override
                 if not active_persona:
@@ -203,7 +214,7 @@ async def on_message(message):
 async def persona(interaction: discord.Interaction, name: str, channel: discord.TextChannel):
     """Map a channel to a persona."""
     if name.lower() == 'off':
-        await db.remove_channel_persona(channel.name)
+        await db.remove_channel_persona(str(channel.id), channel.name)
         await interaction.response.send_message(f"Removed persona mapping from #{channel.name}")
     else:
         # Validate persona exists
@@ -215,7 +226,7 @@ async def persona(interaction: discord.Interaction, name: str, channel: discord.
             return
 
         # Map channel to persona
-        await db.set_channel_persona(channel.name, name.lower())
+        await db.set_channel_persona(str(channel.id), channel.name, name.lower())
         await interaction.response.send_message(
             f"Channel #{channel.name} is now mapped to persona **{name.title()}**! 🎭\n"
             f"When I'm mentioned in #{channel.name}, I'll respond as {name.title()}."
@@ -324,19 +335,30 @@ async def show_persona(interaction: discord.Interaction, persona: str):
 async def channel_mappings(interaction: discord.Interaction):
     """List all channel-persona mappings."""
     mappings = await db.list_channel_mappings()
+    unlinked = await db.list_unlinked_legacy_mappings()
 
-    if not mappings:
+    if not mappings and not unlinked:
         await interaction.response.send_message("No channel-persona mappings set up yet. Use `/persona` to create one!")
         return
 
     embed = discord.Embed(title="Channel → Persona Mappings", color=0xff9900)
 
-    for mapping in mappings:
-        channel = interaction.guild.get_channel_or_thread(mapping['channel_name'])
-        channel_display = f"#{mapping['channel_name']}"
+    # Always show the channel's current name; users never see channel IDs.
+    for mapping in mappings[:25]:
+        channel = bot.get_channel(int(mapping['channel_id']))
+        if channel is not None:
+            channel_display = f"#{channel.name}"
+        else:
+            channel_display = f"#{mapping['channel_name']} (channel no longer exists)"
         embed.add_field(
             name=channel_display,
             value=f"→ **{mapping['persona_name'].title()}**",
+            inline=False
+        )
+    for mapping in unlinked[:max(0, 25 - len(mappings))]:
+        embed.add_field(
+            name=f"#{mapping['channel_name']}",
+            value=f"→ **{mapping['persona_name'].title()}** (not linked yet — run `/persona` again for this channel)",
             inline=False
         )
 

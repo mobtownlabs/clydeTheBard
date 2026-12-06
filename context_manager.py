@@ -15,8 +15,8 @@ class ContextManager:
         else:
             # First check if this channel has a persona mapping
             active_persona = None
-            if channel_name:
-                active_persona = await self.db.get_channel_persona(channel_name)
+            if channel_id:
+                active_persona = await self.db.get_channel_persona(str(channel_id))
 
             # Fall back to channel state (manual /persona override)
             if not active_persona:

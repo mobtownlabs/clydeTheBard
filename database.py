@@ -1,7 +1,7 @@
 import aiosqlite
 import json
 from datetime import datetime
-from typing import List, Dict, Optional
+from typing import Callable, Tuple, List, Dict, Optional
 
 
 class Database:
@@ -69,10 +69,22 @@ class Database:
                 )
             """)
 
-            # Channel to persona mappings (channel name -> persona)
+            # Legacy channel name -> persona mappings. Kept only as a source for
+            # migrate_legacy_mappings(); rows are removed once linked by channel ID.
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS channel_persona_mappings (
                     channel_name TEXT PRIMARY KEY,
+                    persona_name TEXT NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            # Channel -> persona links, keyed by Discord's permanent channel ID so renames
+            # don't break them. channel_name is the last known name, for display only.
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS channel_persona_links (
+                    channel_id TEXT PRIMARY KEY,
+                    channel_name TEXT,
                     persona_name TEXT NOT NULL,
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
@@ -258,40 +270,78 @@ class Database:
             await db.execute("DELETE FROM group_memories WHERE id = ?", (memory_id,))
             await db.commit()
 
-    async def set_channel_persona(self, channel_name: str, persona_name: str):
-        """Map a channel to a persona."""
+    async def set_channel_persona(self, channel_id: str, channel_name: str, persona_name: str):
+        """Link a channel (by ID) to a persona."""
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute("""
-                INSERT INTO channel_persona_mappings (channel_name, persona_name)
-                VALUES (?, ?)
-                ON CONFLICT(channel_name) DO UPDATE SET
+                INSERT INTO channel_persona_links (channel_id, channel_name, persona_name)
+                VALUES (?, ?, ?)
+                ON CONFLICT(channel_id) DO UPDATE SET
+                    channel_name = excluded.channel_name,
                     persona_name = excluded.persona_name
-            """, (channel_name.lower(), persona_name.lower()))
+            """, (channel_id, channel_name, persona_name.lower()))
+            await db.execute("DELETE FROM channel_persona_mappings WHERE channel_name = ?", (channel_name.lower(),))
             await db.commit()
 
-    async def get_channel_persona(self, channel_name: str) -> Optional[str]:
-        """Get the persona mapped to a channel."""
+    async def get_channel_persona(self, channel_id: str) -> Optional[str]:
+        """Get the persona linked to a channel ID."""
         async with aiosqlite.connect(self.db_path) as db:
             async with db.execute(
-                "SELECT persona_name FROM channel_persona_mappings WHERE channel_name = ?",
-                (channel_name.lower(),)
+                "SELECT persona_name FROM channel_persona_links WHERE channel_id = ?", (channel_id,)
             ) as cursor:
                 row = await cursor.fetchone()
                 return row[0] if row else None
 
     async def list_channel_mappings(self) -> List[Dict]:
-        """List all channel-persona mappings."""
+        """List channel links: channel_id, channel_name (last known), persona_name."""
         async with aiosqlite.connect(self.db_path) as db:
             db.row_factory = aiosqlite.Row
-            async with db.execute("SELECT * FROM channel_persona_mappings") as cursor:
-                rows = await cursor.fetchall()
-                return [dict(row) for row in rows]
+            async with db.execute(
+                "SELECT channel_id, channel_name, persona_name FROM channel_persona_links ORDER BY channel_name"
+            ) as cursor:
+                return [dict(row) for row in await cursor.fetchall()]
 
-    async def remove_channel_persona(self, channel_name: str):
-        """Remove a channel-persona mapping."""
+    async def list_unlinked_legacy_mappings(self) -> List[Dict]:
+        """Old name-keyed mappings that couldn't be linked to a channel yet."""
         async with aiosqlite.connect(self.db_path) as db:
-            await db.execute(
-                "DELETE FROM channel_persona_mappings WHERE channel_name = ?",
-                (channel_name.lower(),)
-            )
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT channel_name, persona_name FROM channel_persona_mappings ORDER BY channel_name"
+            ) as cursor:
+                return [dict(row) for row in await cursor.fetchall()]
+
+    async def remove_channel_persona(self, channel_id: str, channel_name: str):
+        """Remove a channel's persona link (and any old name-keyed mapping for it)."""
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("DELETE FROM channel_persona_links WHERE channel_id = ?", (channel_id,))
+            await db.execute("DELETE FROM channel_persona_mappings WHERE channel_name = ?", (channel_name.lower(),))
             await db.commit()
+
+    async def migrate_legacy_mappings(
+        self, find_channels: Callable[[str], List[Tuple[str, str]]]
+    ) -> Tuple[int, List[str]]:
+        """Link old name-keyed mappings to channel IDs.
+
+        find_channels(name) returns (channel_id, current_name) for every channel currently
+        called `name`. Exactly one match: the mapping is linked (an existing link for that
+        channel wins) and the old row removed. No match or several: the old row is kept.
+        Returns (number linked, names left unlinked).
+        """
+        linked, unmatched = 0, []
+        async with aiosqlite.connect(self.db_path) as db:
+            async with db.execute("SELECT channel_name, persona_name FROM channel_persona_mappings") as cursor:
+                legacy = await cursor.fetchall()
+            for name, persona in legacy:
+                matches = find_channels(name)
+                if len(matches) != 1:
+                    unmatched.append(name)
+                    continue
+                channel_id, current_name = matches[0]
+                await db.execute(
+                    "INSERT OR IGNORE INTO channel_persona_links (channel_id, channel_name, persona_name) VALUES (?, ?, ?)",
+                    (channel_id, current_name, persona),
+                )
+                await db.execute("DELETE FROM channel_persona_mappings WHERE channel_name = ?", (name,))
+                linked += 1
+            await db.commit()
+        return linked, unmatched
