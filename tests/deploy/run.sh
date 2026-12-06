@@ -49,7 +49,7 @@ if [[ $rc -eq 0 && "$out" == "$expected" ]]; then pass $t; else fail $t "rc=$rc 
 t=fetch_env_quoting; newtmp
 export STUB_PARAMS='/clyde/config/ANTHROPIC_API_KEY\tsk-a$b c\n/clyde/config/BAD\tit'"'"'s\n'
 bash "$REPO/deploy/fetch-env.sh" "$T/.env" >"$T/stdout" 2>"$T/stderr"; rc=$?
-mode="$(stat -f %Lp "$T/.env" 2>/dev/null || stat -c %a "$T/.env" 2>/dev/null)"
+mode="$(stat -c %a "$T/.env" 2>/dev/null || stat -f %Lp "$T/.env" 2>/dev/null)"
 ok=1
 grep -qxF "ANTHROPIC_API_KEY='sk-a\$b c'" "$T/.env" || ok=0
 grep -q '^BAD=' "$T/.env" && ok=0
