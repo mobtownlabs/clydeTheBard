@@ -54,3 +54,6 @@ logs/
 
 # Claude Code
 .claude/
+
+# CDK source (overrides the Python lib/ rule above)
+!infra/lib/
