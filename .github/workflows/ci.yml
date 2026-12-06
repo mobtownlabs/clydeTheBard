@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt ruff
+      - run: ruff check .
+      - run: python -m py_compile *.py
+      - name: Deploy script tests
+        if: hashFiles('tests/deploy/run.sh') != ''
+        run: sudo apt-get install -y sqlite3 && bash tests/deploy/run.sh
+
+  infra:
+    runs-on: ubuntu-latest
+    if: hashFiles('infra/package.json') != ''
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: infra/package-lock.json
+      - run: npm ci
+      - run: npm test

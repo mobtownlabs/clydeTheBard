@@ -4,7 +4,6 @@ from discord import app_commands
 from discord.ext import commands
 from anthropic import Anthropic
 from dotenv import load_dotenv
-import asyncio
 from pathlib import Path
 
 from database import Database
