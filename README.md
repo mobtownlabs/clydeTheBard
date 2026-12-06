@@ -19,7 +19,7 @@ A Discord chatbot powered by Claude AI that remembers conversations, learns frie
 - Python 3.11+
 - Discord Bot Token (from https://discord.com/developers/applications)
 - Anthropic API Key
-- AWS CLI configured (for deployment)
+- AWS CLI and Node 22 (only for changing infrastructure)
 
 ### Local Development
 
@@ -44,24 +44,11 @@ ANTHROPIC_API_KEY=your_key_here
 python bot.py
 ```
 
-### AWS Deployment
+### Deployment
 
-1. Ensure `.env` file is configured with your API keys
-
-2. Make scripts executable:
-```bash
-chmod +x deploy.sh update.sh
-```
-
-3. Deploy to AWS:
-```bash
-./deploy.sh
-```
-
-4. Update deployed bot:
-```bash
-./update.sh
-```
+Clyde deploys automatically from GitHub Actions on every green push to `main`, to a server built
+from `infra/` (AWS CDK). Secrets live in AWS Parameter Store, not in `.env`. See
+[docs/runbook.md](docs/runbook.md) for setup, rollback, key rotation, logs and backups.
 
 ## Discord Commands
 
@@ -137,8 +124,9 @@ The bot will respond as Chet, even though you're in #general!
 - **bot.py** - Main Discord bot with event handlers and commands
 - **database.py** - SQLite database management for messages, profiles, and personas
 - **context_manager.py** - Builds context and prompts for Claude API
-- **deploy.sh** - AWS deployment script
-- **update.sh** - Update deployed instance
+- **infra/** - AWS CDK stack: server, S3 bucket, GitHub deploy role
+- **deploy/** - Scripts the server runs on each deploy, systemd units, nightly backup
+- **.github/workflows/** - CI and Deploy
 
 ## Database Schema
 
@@ -160,5 +148,5 @@ The bot will respond as Chet, even though you're in #general!
 ## Security Notes
 
 - Never commit `.env` file or API keys
-- Keep `.pem` key files secure
+- Production secrets live in AWS Parameter Store under `/clyde/config/`
 - Database contains conversation history - protect accordingly
