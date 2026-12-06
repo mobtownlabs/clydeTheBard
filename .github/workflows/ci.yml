@@ -25,7 +25,6 @@ jobs:
 
   infra:
     runs-on: ubuntu-latest
-    if: hashFiles('infra/package.json') != ''
     defaults:
       run:
         working-directory: infra
