@@ -17,7 +17,7 @@ load_dotenv()
 DISCORD_TOKEN = os.getenv('DISCORD_BOT_TOKEN')
 ANTHROPIC_API_KEY = os.getenv('ANTHROPIC_API_KEY')
 MAX_HISTORY = int(os.getenv('MAX_HISTORY_MESSAGES', '50'))
-CLAUDE_MODEL = os.getenv('CLAUDE_MODEL', 'claude-3-5-sonnet-20241022')
+CLAUDE_MODEL = os.getenv('CLAUDE_MODEL', 'claude-sonnet-5-5')
 DB_PATH = os.getenv('DATABASE_PATH', './data/clyde.db')
 
 # Ensure data directory exists
@@ -120,14 +120,26 @@ async def on_message(message):
                 print(f"Calling Claude API with model: {CLAUDE_MODEL}")
 
                 # Call Claude API
-                response = anthropic_client.messages.create(
+                # Sonnet 5.5 always thinks adaptively; "low" effort keeps chat replies fast
+                # and skips thinking on most simple messages. Thinking counts toward
+                # max_tokens, so leave headroom (reply length is set by the system prompt).
+                # Server-side fallback retries on another model if a request is declined.
+                response = anthropic_client.beta.messages.create(
                     model=CLAUDE_MODEL,
-                    max_tokens=400,
+                    max_tokens=2000,
+                    output_config={"effort": "low"},
+                    betas=["server-side-fallback-2026-07-01"],
+                    fallbacks="default",
                     system=system_prompt,
                     messages=messages
                 )
 
-                reply = response.content[0].text
+                # The response may start with thinking/fallback blocks, so collect text blocks only
+                reply = "".join(b.text for b in response.content if b.type == "text").strip()
+                if response.stop_reason == "refusal" or not reply:
+                    print(f"No usable reply (stop_reason={response.stop_reason})")
+                    await message.reply("*strums a discordant chord* Alas, that's a tale I cannot tell.")
+                    return
                 print(f"Got response from Claude: {reply[:50]}")
 
                 # Store bot's response (without indicator to keep history clean)

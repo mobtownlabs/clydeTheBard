@@ -174,7 +174,7 @@ sudo -u clyde tee /opt/clydeTheBard/.env > /dev/null <<'ENVEOF'
 DISCORD_BOT_TOKEN=$DISCORD_BOT_TOKEN
 ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY
 MAX_HISTORY_MESSAGES=50
-CLAUDE_MODEL=claude-3-5-sonnet-20241022
+CLAUDE_MODEL=claude-sonnet-5-5
 DATABASE_PATH=/opt/clydeTheBard/data/clyde.db
 ENVEOF
 
